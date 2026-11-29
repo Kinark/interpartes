@@ -4,7 +4,8 @@ rtc:
   tcp_port: 7881
   udp_port: 7882
   use_external_ip: false
-  node_ip: 157.151.29.39
+  # AWS Global Accelerator anycast IP (README → "Call media path"), not the server's own IP
+  node_ip: 75.2.78.132
 room:
   auto_create: false
 logging:

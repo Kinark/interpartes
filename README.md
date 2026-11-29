@@ -11,7 +11,7 @@ plain-language summary at https://interpartes.lo.fi/chat/privacy.html.
 | interpartes          | Element Call web app                  | `/` (fallback)              |
 | interpartes-synapse  | Matrix homeserver                     | `/_matrix`, `/_synapse/client`, `/.well-known/matrix` |
 | interpartes-db       | Postgres for Synapse (in RAM)         | internal only               |
-| interpartes-livekit  | LiveKit SFU                           | `/livekit/sfu` (+ 7881/tcp, 7882/udp direct) |
+| interpartes-livekit  | LiveKit SFU                           | `/livekit/sfu` (+ 7881/tcp, 7882/udp via Global Accelerator) |
 | interpartes-jwt      | lk-jwt-service (MatrixRTC auth)       | `/livekit/jwt`              |
 | interpartes-janitor  | deletes ended calls + their accounts  | internal only               |
 | interpartes-chat     | encrypted text chat relay (Deno)      | `/chat`                     |
@@ -37,6 +37,17 @@ in the Caddy stack's data directory. Replace the files, then `docker restart cad
 
 ## Firewall
 LiveKit media needs 7881/tcp and 7882/udp open in the host and cloud firewalls.
+
+## Call media path
+The server runs on AWS in São Paulo (`sa-east-1`). Call media doesn't go to
+the server's own IP: `node_ip` in `config/livekit.yaml` is a static anycast
+address of an AWS Global Accelerator (`75.2.78.132`). Media enters Amazon's
+network at the edge location nearest each participant and travels on it to
+the server. The accelerator only forwards LiveKit's two ports, keeps
+participants' real IPs (client IP preservation), and has flow logs off. The
+website and every other route still use the server's own address. To go back
+to a direct path, set `node_ip` to the server's public IP and restart
+`interpartes-livekit`.
 
 ## Guest-only UI
 `config/nginx.conf` replaces the image's default nginx config (mounted over
