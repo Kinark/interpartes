@@ -35,9 +35,11 @@ globalThis.__pcs = [];
   };
 }
 
-// #m=<meeting id> — read once. The address bar is rewritten without it so a
-// shoulder-surfer sees only /chat/loud; the invite URL is kept in memory for
-// the Copy link button.
+// #m=<meeting id> — the join link. It stays in the address bar: the bar is
+// how people actually share a session (copy-paste), and a link without the
+// id strands every joiner on the "needs a call link" page. The id is an
+// opaque UUID — no name, no key; each joiner's real secret is their minted
+// token, which the id alone cannot produce (loudmint always mints fresh).
 let invite = null;
 const LINK = parseHashOnce();
 
@@ -48,7 +50,6 @@ function parseHashOnce() {
     invite = location.href;
     // Visible to the Copy link button and to tests; never persisted.
     globalThis.invite = invite;
-    history.replaceState(null, "", location.pathname);
     return mid;
   }
   return null;
