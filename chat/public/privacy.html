@@ -56,7 +56,9 @@
         <li>
           Network: the server necessarily receives connections from your IP address. It keeps no
           access logs, and the services behind the proxy never see your IP. Error lines that the
-          proxy writes are stripped of IPs and browser details.
+          proxy writes are stripped of IPs and browser details. The site is served through
+          Cloudflare's web proxy, so Cloudflare sees the IP addresses of web (not call) connections
+          to this site, like any CDN.
         </li>
         <li>
           Chat: an opaque room tag (not the name, not the key), how many people are connected, and

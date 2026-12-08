@@ -124,6 +124,12 @@ It downloads every file the site serves and checks:
 4. the Content-Security-Policy headers are the published ones, and only allow
    connections to this server.
 
+The hostname is served through Cloudflare's proxy, which injects one
+unavoidable script into HTML responses (its Managed-Challenge arming script).
+`verify.mjs` strips exactly that one documented injection from HTML before
+comparing, and nothing else: every other byte — and every non-HTML file —
+must still match exactly.
+
 What it can't prove: the server-side containers (Synapse, LiveKit, chat relay)
 can't be inspected from outside. Their images are pinned by digest in
 `compose.yaml`, but you are trusting the operator to run them. That is why

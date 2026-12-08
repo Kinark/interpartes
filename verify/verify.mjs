@@ -24,6 +24,19 @@ const SITE = (process.argv[2] || "https://interpartes.lo.fi").replace(/\/$/, "")
 const local = (p) => readFileSync(join(ROOT, p));
 const sha256 = (b) => createHash("sha256").update(b).digest("hex");
 
+// The hostname is proxied through Cloudflare (orange cloud). CF injects one
+// thing into every HTML response: the challenge-platform script that arms
+// Managed Challenge (it cannot be turned off on proxied zones). It is the
+// ONLY tolerated difference, HTML only — every other byte, and every
+// non-HTML file, must still match exactly.
+const CF_INJECT =
+  /<script>window\.__CF\$cv\$params=\{[\s\S]*?<\/script>/;
+function stripCf(html) {
+  const out = html.replace(CF_INJECT, "");
+  if (out === html && CF_INJECT.test(html)) throw new Error("CF injection matched but did not strip");
+  return out;
+}
+
 let failures = 0;
 const ok = (msg) => console.log(`  ok    ${msg}`);
 const bad = (msg) => {
@@ -66,7 +79,7 @@ if (checked === files.length) ok(`${checked} files match the release hashes`);
 
 // 2. index.html = release + known additions
 console.log("index.html");
-const served = (await get("/")).body.toString();
+const served = stripCf((await get("/")).body.toString());
 const ours = local("config/index.html").toString();
 if (served === ours) ok("matches config/index.html");
 else bad("differs from config/index.html");
@@ -91,7 +104,10 @@ for (const k of ["posthog", "sentry", "rageshake", "opentelemetry"]) {
 }
 for (const f of ["index.html", "app.js", "style.css", "inject.js", "guard.js", "kx.js", "i18n.js", "netcheck.js", "iplists.txt", "privacy.html", "loud.html", "loud.js", "loud.css", "rtk.js"]) {
   const { body } = await get(`/chat/${f === "index.html" ? "" : f}`);
-  if (body.equals(local(`chat/public/${f}`))) ok(`/chat/${f} matches chat/public/${f}`);
+  // HTML: compare after stripping the (unavoidable) CF challenge script.
+  const want = local(`chat/public/${f}`);
+  const same = f.endsWith(".html") ? Buffer.from(stripCf(body.toString())).equals(want) : body.equals(want);
+  if (same) ok(`/chat/${f} matches chat/public/${f}`);
   else bad(`/chat/${f} differs from chat/public/${f}`);
 }
 

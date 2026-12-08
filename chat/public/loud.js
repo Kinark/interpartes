@@ -146,6 +146,7 @@ function showRisks(list) {
 // ---------- Call ----------
 
 let meeting = null;
+let speakFade = 0;
 
 async function join(name) {
   const token = await mint(LINK);
@@ -166,12 +167,27 @@ async function join(name) {
     for (const p of meeting.participants.joined.values()) renameRemote(p);
   });
   meeting.participants.on("activeSpeaker", (e) => {
-    // Volume-glow the speaking tile (see loud.css .tile.speaking).
-    for (const el of grid.children) el.classList.toggle("speaking", el.dataset.peer === e.peerId);
+    // Volume-glow the speaking tile (see loud.css .tile.speaking). The self
+    // tile is keyed "self", so match it by the SDK's own id. The event may
+    // not fire on silence, so the glow decays instead of sticking.
+    const selfId = meeting.self.id;
+    for (const el of grid.children) {
+      const glow = el.dataset.peer === e.peerId || (el.dataset.peer === "self" && e.peerId === selfId);
+      el.classList.toggle("speaking", glow);
+    }
+    clearTimeout(speakFade);
+    speakFade = setTimeout(() => {
+      for (const el of grid.children) el.classList.remove("speaking");
+    }, 1500);
   });
   meeting.self.setName(name);
   const selfVideo = tile("self", name, true);
   meeting.self.registerVideoElement(selfVideo);
+  // Our own camera-off shows the labeled dark tile, same as for remotes.
+  const selfTile = selfVideo.parentElement;
+  const syncSelf = () => selfTile.classList.toggle("off", !meeting.self.videoEnabled);
+  meeting.self.on("videoUpdate", syncSelf);
+  syncSelf();
   // Anyone already in the meeting when we arrive.
   for (const p of meeting.participants.joined.values()) addRemote(p);
   await meeting.join();
@@ -203,7 +219,7 @@ function renameRemote(p) {
 function bindControls() {
   const mic = $("mic");
   const cam = $("cam");
-  $("leave").onclick = () => leave();
+  $("hang").onclick = () => leave();
   $("copy").onclick = () => navigator.clipboard.writeText(invite || location.href);
   mic.onclick = async () => {
     const on = mic.getAttribute("aria-pressed") !== "false";
