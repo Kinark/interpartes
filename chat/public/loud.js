@@ -1,0 +1,288 @@
+"use strict";
+
+// Long & Loud (see loud.html). This page is NOT end-to-end encrypted: media
+// is relayed by Cloudflare's global media network (SFU at each end of the
+// route) so calls between far-apart parties feel close. The URL fragment
+// holds the meeting id (#m=...), which is the only shared state; it is
+// never sent to interpartes.lo.fi — only to Cloudflare, inside the SDK's
+// token (the fragment id is part of the token's claims, see /chat/loudmint).
+//
+// Nicknames are client-side only (meeting.self.setName): they never touch
+// the interpartes server and are not part of the minted token.
+
+const t = IPI18N.t;
+const $ = (id) => document.getElementById(id);
+IPI18N.apply(); // static data-i18n text on this page (see loud.html)
+
+// #m=<meeting id> — read once. The address bar is rewritten without it so a
+// shoulder-surfer sees only /chat/loud; the invite URL is kept in memory for
+// the Copy link button.
+let invite = null;
+const LINK = parseHashOnce();
+
+function parseHashOnce() {
+  const p = new URLSearchParams(location.hash.slice(1));
+  const mid = p.get("m");
+  if (mid && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(mid)) {
+    invite = location.href;
+    // Visible to the Copy link button and to tests; never persisted.
+    globalThis.invite = invite;
+    history.replaceState(null, "", location.pathname);
+    return mid;
+  }
+  return null;
+}
+
+function cleanName(s) {
+  return String(s || "").replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 40);
+}
+
+// The participant id is minted inside the token by the relay (see
+// server.ts loudmint); the client never sends one.
+const NAME_KEY = "interpartes-loud-name";
+
+// Nickname: handed over from the home page (sessionStorage, same-tab only)
+// or remembered from this page's join form. The creator's minted token is
+// handed over the same way and consumed on first read.
+function initialName() {
+  const handoff = sessionStorage.getItem("interpartes-loud-name-handoff");
+  if (handoff) {
+    sessionStorage.removeItem("interpartes-loud-name-handoff");
+    return cleanName(handoff);
+  }
+  return cleanName(sessionStorage.getItem(NAME_KEY));
+}
+function creatorHandoff() {
+  const tok = sessionStorage.getItem("interpartes-loud-handoff");
+  if (tok) {
+    sessionStorage.removeItem("interpartes-loud-handoff");
+    return tok;
+  }
+  return null;
+}
+
+async function mint(mid) {
+  // Our server only forwards the mint request to Cloudflare; it stores and
+  // logs nothing (see server.ts loudmint). The token it returns embeds the
+  // meeting id; the meeting id itself rides only in the URL fragment.
+  const handoff = creatorHandoff();
+  if (handoff) return handoff;
+  const r = await fetch("/chat/loudmint", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ m: mid }),
+  });
+  if (r.status === 429) throw new Slow();
+  if (!r.ok) throw new Error("mint " + r.status);
+  const data = await r.json();
+  if (typeof data.token !== "string" || !data.token) throw new Error("mint body");
+  return data.token;
+}
+
+class Slow extends Error {}
+
+// ---------- UI ----------
+
+const grid = $("grid");
+
+function setGrid(n) {
+  // n tiles: one column per tile up to 2, then rows. Compute what we
+  // control (tile count) and let CSS do the layout — no measuring.
+  const cols = n <= 2 ? n : Math.ceil(Math.sqrt(n));
+  const rows = Math.ceil(n / cols);
+  grid.style.gridTemplateColumns = `repeat(${cols}, 1fr)`;
+  grid.style.gridTemplateRows = `repeat(${rows}, 1fr)`;
+}
+
+function tile(id, name, mirrored) {
+  const el = document.createElement("div");
+  el.className = "tile" + (mirrored ? " mirrored" : "");
+  el.dataset.peer = id;
+  const video = document.createElement("video");
+  video.autoplay = true;
+  video.playsInline = true;
+  video.muted = mirrored; // self-view must not echo
+  video.setAttribute("aria-hidden", "true");
+  const label = document.createElement("span");
+  label.className = "name";
+  label.textContent = name;
+  el.append(video, label);
+  grid.append(el);
+  setGrid(grid.children.length);
+  return video;
+}
+
+function dropTile(id) {
+  const el = grid.querySelector(`[data-peer="${CSS.escape(id)}"]`);
+  if (el) {
+    el.remove();
+    setGrid(grid.children.length);
+  }
+}
+
+function renameTile(id, name) {
+  const el = grid.querySelector(`[data-peer="${CSS.escape(id)}"]`);
+  if (el) el.querySelector(".name").textContent = name;
+}
+
+function setState(text) {
+  $("status").textContent = text;
+}
+
+function showRisks(list) {
+  const box = $("risks");
+  const codes = (window.IPNC?.clean || ((x) => x))(list);
+  if (!codes.length) return;
+  const ul = document.createElement("ul");
+  for (const r of codes) {
+    const li = document.createElement("li");
+    li.textContent = window.IPNC?.describe(r) || r;
+    ul.append(li);
+  }
+  box.replaceChildren(ul);
+  box.hidden = false;
+}
+
+// ---------- Call ----------
+
+let meeting = null;
+
+async function join(name) {
+  const token = await mint(LINK);
+  meeting = await RealtimeKitClient.init({
+    authToken: token,
+    defaults: { audio: true, video: true },
+  });
+  // The Core SDK's events live on self, on the joined map (ParticipantMap
+  // events) and on participants itself (viewMode, activeSpeaker) — see the
+  // vendored SDK's index.d.ts. None are on the client object.
+  meeting.self.on("roomJoined", () => setState(""));
+  meeting.self.on("roomLeft", () => location.assign("/"));
+  meeting.participants.joined.on("participantJoined", addRemote);
+  meeting.participants.joined.on("participantLeft", (p) => dropTile(p.id));
+  // Names arrive async (setName travels in the roster update): resync all
+  // labels whenever the roster updates.
+  meeting.participants.joined.on("participantsUpdate", () => {
+    for (const p of meeting.participants.joined.values()) renameRemote(p);
+  });
+  meeting.participants.on("activeSpeaker", (e) => {
+    // Volume-glow the speaking tile (see loud.css .tile.speaking).
+    for (const el of grid.children) el.classList.toggle("speaking", el.dataset.peer === e.peerId);
+  });
+  meeting.self.setName(name);
+  const selfVideo = tile("self", name, true);
+  meeting.self.registerVideoElement(selfVideo);
+  // Anyone already in the meeting when we arrive.
+  for (const p of meeting.participants.joined.values()) addRemote(p);
+  await meeting.join();
+  // Same realm as everything else on the page; lets the call test
+  // introspect participants and stats. Never persisted.
+  globalThis.__meeting = meeting;
+  bindControls();
+}
+
+const remotes = new Map(); // participant id -> {p, video}
+function addRemote(p) {
+  if (remotes.has(p.id)) return;
+  const name = p.name || t("guest");
+  const video = tile(p.id, name, false);
+  p.registerVideoElement(video);
+  remotes.set(p.id, p);
+  if (!p.videoEnabled) video.parentElement.classList.add("off");
+  p.on("videoUpdate", () => {
+    const off = !p.videoEnabled;
+    video.parentElement.classList.toggle("off", off);
+  });
+}
+
+function renameRemote(p) {
+  const el = grid.querySelector(`[data-peer="${CSS.escape(p.id)}"]`);
+  if (el) el.querySelector(".name").textContent = p.name || t("guest");
+}
+
+function bindControls() {
+  const mic = $("mic");
+  const cam = $("cam");
+  $("leave").onclick = () => leave();
+  $("copy").onclick = () => navigator.clipboard.writeText(invite || location.href);
+  mic.onclick = async () => {
+    const on = mic.getAttribute("aria-pressed") !== "false";
+    mic.setAttribute("aria-pressed", on ? "false" : "true");
+    try {
+      if (on) await meeting.self.disableAudio();
+      else await meeting.self.enableAudio();
+    } catch {
+      mic.setAttribute("aria-pressed", on ? "true" : "false");
+    }
+  };
+  cam.onclick = async () => {
+    const on = cam.getAttribute("aria-pressed") !== "false";
+    cam.setAttribute("aria-pressed", on ? "false" : "true");
+    try {
+      if (on) await meeting.self.disableVideo();
+      else await meeting.self.enableVideo();
+    } catch {
+      cam.setAttribute("aria-pressed", on ? "true" : "false");
+    }
+  };
+}
+
+function leave() {
+  try {
+    meeting?.leave();
+  } catch {}
+  location.assign("/");
+}
+
+// ---------- Entry ----------
+
+if (LINK) {
+  $("join").hidden = false;
+  const name = initialName();
+  if (name) {
+    $("name").value = name;
+    start(name).catch(showFatal);
+  } else {
+    $("name").focus();
+  }
+  $("join-form").onsubmit = (e) => {
+    e.preventDefault();
+    const n = cleanName($("name").value);
+    if (!n) {
+      $("name").reportValidity?.();
+      return;
+    }
+    start(n).catch(showFatal);
+  };
+} else {
+  // No meeting id: the home page's Loud button mints one. Opening the page
+  // bare gets the honest explanation instead of a silent failure.
+  document.body.replaceChildren();
+  const p = document.createElement("p");
+  p.className = "hint";
+  p.style.margin = "40px auto";
+  p.style.maxWidth = "40ch";
+  p.textContent = t("loudNoMeeting");
+  document.body.append(p);
+}
+
+async function start(name) {
+  $("join").hidden = true;
+  $("call").hidden = false;
+  setState(t("connecting"));
+  await join(name);
+  // The interpartes connection check runs on this page too: the same
+  // warnings that apply to chats apply to a Loud call's microphone.
+  showRisks(await IPNC.result);
+}
+
+function showFatal(err) {
+  $("call").hidden = true;
+  $("join").hidden = false;
+  const note = $("loud-err");
+  note.textContent = err instanceof Slow ? t("loudSlow") : t("loudError");
+  note.hidden = false;
+  const input = $("name");
+  input.focus();
+  console.warn(String(err));
+}

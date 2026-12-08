@@ -89,7 +89,7 @@ else bad("config.json differs from config/element-call.json");
 for (const k of ["posthog", "sentry", "rageshake", "opentelemetry"]) {
   if (k in cfg) bad(`config.json enables ${k}`);
 }
-for (const f of ["index.html", "app.js", "style.css", "inject.js", "guard.js", "kx.js", "i18n.js", "netcheck.js", "iplists.txt", "privacy.html"]) {
+for (const f of ["index.html", "app.js", "style.css", "inject.js", "guard.js", "kx.js", "i18n.js", "netcheck.js", "iplists.txt", "privacy.html", "loud.html", "loud.js", "loud.css", "rtk.js"]) {
   const { body } = await get(`/chat/${f === "index.html" ? "" : f}`);
   if (body.equals(local(`chat/public/${f}`))) ok(`/chat/${f} matches chat/public/${f}`);
   else bad(`/chat/${f} differs from chat/public/${f}`);
@@ -103,11 +103,19 @@ const chatCsp = /"Content-Security-Policy":\s*((?:"[^"]*"\s*\+?\s*)+)/
   .match(/"([^"]*)"/g)
   .map((s) => s.slice(1, -1))
   .join("");
+// The loud page is served with its own policy (LOUD_HEADERS in server.ts):
+// same shape, one concatenated string, parsed the same way.
+const loudCsp = /LOUD_HEADERS[^{]*\{\s*[^}]*?"Content-Security-Policy":\s*((?:"[^"]*"\s*\+?\s*)+)/
+  .exec(local("chat/server.ts").toString())[1]
+  .match(/"([^"]*)"/g)
+  .map((s) => s.slice(1, -1))
+  .join("");
 const checks = [
   ["/", confCsp],
   ["/assets/" + files.find(([p]) => /^assets\/index-.*\.js$/.test(p))[0].slice(7), confCsp],
   ["/room/", confCsp],
   ["/chat/", chatCsp],
+  ["/chat/loud", loudCsp],
 ];
 for (const [path, want] of checks) {
   const got = (await get(path)).headers.get("content-security-policy");

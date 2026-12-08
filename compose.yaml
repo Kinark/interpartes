@@ -131,7 +131,13 @@ services:
     security_opt: [no-new-privileges:true]
     tmpfs:
       - /deno-dir:size=64m
-    command: [run, --no-prompt, --allow-net=0.0.0.0:8080, --allow-read=/app, /app/server.ts]
+    command: ["run", "--no-prompt", "--allow-net=0.0.0.0:8080,api.cloudflare.com:443", "--allow-read=/app", "--allow-env=LOUDMINT_KEY,LOUDMINT_ACCOUNT", "/app/server.ts"]
+    environment:
+      # Cloudflare API token + account (server-only .env) that let the relay
+      # mint RealtimeKit join tokens for Long & Loud calls (/chat/loudmint).
+      # Without them the feature is off (503) and everything else works.
+      LOUDMINT_KEY: ${LOUDMINT_KEY:-}
+      LOUDMINT_ACCOUNT: ${LOUDMINT_ACCOUNT:-}
     volumes:
       - ./chat:/app:ro
     networks:

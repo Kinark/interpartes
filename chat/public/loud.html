@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <title>interpartes · Long &amp; Loud</title>
+    <link rel="stylesheet" href="/chat/style.css" />
+    <link rel="stylesheet" href="/chat/loud.css" />
+  </head>
+  <body>
+    <!-- Long & Loud: opt-in calls relayed through Cloudflare's media edges,
+         for when the distance between the parties makes a direct E2EE call
+         feel far away. Not end-to-end encrypted: Cloudflare can decode this
+         call. The default Call button stays E2EE; this mode exists because
+         SFUs at both ends of the ocean cable beat one SFU in the middle. -->
+    <section id="join" class="screen" hidden>
+      <form id="join-form">
+        <h1 id="join-title" data-i18n="loudJoinTitle">Long &amp; Loud call</h1>
+        <p id="loud-note" class="hint" data-i18n="loudNote">
+          Voice and video via Cloudflare's global media network. Cloudflare can
+          decode this call — use it when distance matters more than privacy.
+        </p>
+        <label>
+          <span data-i18n="displayName">Display name</span>
+          <input id="name" maxlength="40" autocomplete="off" required />
+        </label>
+        <button id="join-go" type="submit" data-i18n="start">Start</button>
+        <p id="loud-err" class="hint" hidden></p>
+        <p class="hint">
+          <a href="/chat/privacy.html#long-and-loud" data-i18n="howToCheck">How to check</a>
+        </p>
+      </form>
+    </section>
+
+    <section id="call" class="screen" hidden>
+      <header>
+        <span class="heading">
+          <span id="status" data-i18n="connecting">Connecting…</span>
+          <span class="tag" data-i18n="loudTag">Long &amp; Loud</span>
+        </span>
+        <span class="actions">
+          <button id="copy" type="button" data-i18n="copyLink">Copy link</button>
+          <button id="leave" type="button" data-i18n="leave">Leave</button>
+        </span>
+      </header>
+      <div id="risks" role="alert" hidden>
+        <span data-i18n="warnBar">⚠ Connection warning: others may be able to listen in.</span>
+        <a href="/chat/privacy.html#connection-check" target="_blank" rel="noopener" data-i18n="whatThisMeans">What this means</a>
+      </div>
+      <main id="grid"></main>
+      <div id="bar">
+        <button id="mic" type="button" aria-pressed="true" data-i18n-title="micTitle">🎙</button>
+        <button id="cam" type="button" aria-pressed="true" data-i18n-title="camTitle">📷</button>
+      </div>
+    </section>
+
+    <script src="/chat/i18n.js"></script>
+    <script src="/chat/netcheck.js"></script>
+    <script src="/chat/rtk.js"></script>
+    <script src="/chat/loud.js"></script>
+  </body>
+</html>

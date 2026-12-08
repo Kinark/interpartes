@@ -142,7 +142,7 @@
 
   // Home page layout:        New Room
   //                          [Nickname]
-  //                    <Call> <Chat> <Amnesia>
+  //                    <Call> <Chat> <Amnesia> <Long & Loud>
   // Done with CSS over Element Call's own form so its logic stays intact.
   // There is no room name: Element Call's field is hidden and filled with a
   // random value (see fillRoomName), so no name ever reaches the server.
@@ -150,7 +150,7 @@
     main:has([data-testid=home_go]){flex:1;display:flex;flex-direction:column;
       align-items:center;justify-content:center;padding-block:24px}
     main:has([data-testid=home_go]) h1{text-align:center;margin:0 0 24px}
-    form:has([data-testid=home_go]){display:grid;grid-template-columns:1fr 1fr 1fr;
+    form:has([data-testid=home_go]){display:grid;grid-template-columns:1fr 1fr;
       column-gap:10px;row-gap:24px;width:min(380px,calc(100vw - 32px));align-items:center}
     form:has([data-testid=home_go]) > *{margin:0!important}
     form:has([data-testid=home_go]) > div:has([data-testid=home_callName]):not(:has([data-testid=home_go])),
@@ -163,7 +163,7 @@
     main:has([data-testid=home_go]) [class*=_callList_]{display:none!important}
     form:has([data-testid=home_go]) > :has([data-testid=home_displayName]){grid-column:1/-1}
     form:has([data-testid=home_go]) > p{display:none}
-    form button[data-testid=home_go][type=submit],form #ip-chatonly-btn,form #ip-amnesia-btn{width:100%!important;min-width:0!important;padding-inline:12px!important;justify-self:stretch}
+    form button[data-testid=home_go][type=submit],form #ip-chatonly-btn,form #ip-amnesia-btn,form #ip-loud-btn{width:100%!important;min-width:0!important;padding-inline:12px!important;justify-self:stretch}
   `;
 
   const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
@@ -232,7 +232,53 @@
     const chat = chatOnlyButton(go, "ip-chatonly-btn", t("chat"), false);
     const amnesia = chatOnlyButton(go, "ip-amnesia-btn", t("amnesia"), true);
     amnesia.title = t("amnesiaTitle");
-    go.after(chat, amnesia);
+    const loud = loudButton(go);
+    go.after(chat, amnesia, loud);
+  }
+
+  // "Long & Loud": a call relayed through Cloudflare's media edges for
+  // far-apart parties (see /chat/loud and chat/server.ts loudmint). Opt-in:
+  // the default Call stays end-to-end encrypted.
+  function loudButton(go) {
+    const btn = document.createElement("button");
+    btn.id = "ip-loud-btn";
+    btn.type = "button";
+    btn.className = go.className;
+    btn.dataset.kind = "secondary";
+    btn.dataset.size = go.dataset.size || "lg";
+    btn.textContent = t("loud");
+    btn.title = t("loudTitle");
+    btn.onclick = async (e) => {
+      e.preventDefault();
+      const nameInput = document.querySelector("[data-testid=home_displayName]");
+      if (nameInput && !nameInput.value.trim()) {
+        nameInput.reportValidity?.();
+        nameInput.focus();
+        return;
+      }
+      btn.disabled = true;
+      try {
+        // No meeting id yet: the relay creates one and mints this browser a
+        // join token. The token never leaves sessionStorage.
+        const r = await fetch("/chat/loudmint", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({}),
+        });
+        if (!r.ok) throw new Error("mint " + r.status);
+        const data = await r.json();
+        if (typeof data.mid !== "string" || typeof data.token !== "string") throw new Error("body");
+        sessionStorage.setItem("interpartes-loud-handoff", data.token);
+        if (nameInput?.value.trim()) {
+          sessionStorage.setItem("interpartes-loud-name-handoff", nameInput.value.trim().slice(0, 40));
+        }
+        location.assign(`/chat/loud#m=${data.mid}`);
+      } catch {
+        btn.disabled = false;
+        alert(t("loudError"));
+      }
+    };
+    return btn;
   }
 
   function chatOnlyButton(go, id, label, amnesia) {

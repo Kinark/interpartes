@@ -48,6 +48,30 @@ Virginia, which measured about twice the public round trip from California
 is already close to the speed-of-light floor for US↔Brazil, so no proxy or
 backbone (Cloudflare's included) is expected to beat it.
 
+## Long & Loud (`/chat/loud`)
+The default Call stays end-to-end encrypted through LiveKit. "Long & Loud"
+is an opt-in second button for far-apart parties: the call is relayed through
+Cloudflare RealtimeKit's media edges (an anycast SFU at both ends of the
+long leg, so the ocean crossing rides Cloudflare's network), measured at
+~65 ms mouth-to-ear one-way between California and Brazil vs ~105 ms direct.
+The trade is explicit: **Cloudflare terminates and can decode the media**, so
+these calls are not end-to-end encrypted — the button and the page say so.
+
+Mechanics: the home-page button asks `/chat/loudmint` to create a meeting and
+mint this browser a 24-hour join token (Cloudflare API, key from the
+server-only `.env`, `LOUDMINT_KEY`; the feature returns 503 when unset). The
+link carries only the opaque meeting id in the URL fragment; each joiner
+mints their own token the same way. `chat/public/rtk.js` is the official
+`@cloudflare/realtimekit@2.2.0` `dist/browser.js` (sha256
+`e5285921a8539ac6cc944be9a034487552b27421cebf0f2bd062c98d48e9785a`),
+served from this origin like every other file, so the page needs no
+third-party script. Its CSP opens `connect-src` to Cloudflare's RealtimeKit
+control plane only (`api.`/`ws.realtime.cloudflare.com`), and only for
+`/chat/loud`; every other page keeps the same-origin policy. The relay's
+loudmint endpoint stores and logs nothing, keeps only an in-memory
+per-visitor mint rate (3 burst, then one per minute) and sends Cloudflare
+only a random participant id — no names, no room names.
+
 ## Guest-only UI
 `config/nginx.conf` replaces the image's default nginx config (mounted over
 `/etc/nginx/conf.d/default.conf`). It redirects `/login` and `/register` to `/`

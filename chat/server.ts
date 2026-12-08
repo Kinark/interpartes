@@ -263,8 +263,21 @@ const SECURITY_HEADERS: Record<string, string> = {
   "Cache-Control": "no-store",
 };
 
+// The "Long & Loud" call page (/chat/loud) is the only page allowed to talk
+// to Cloudflare's RealtimeKit control plane and media edges (see loud.js).
+// Every other page keeps the strict same-origin policy above.
+const LOUD_HEADERS: Record<string, string> = {
+  ...SECURITY_HEADERS,
+  "Content-Security-Policy":
+    "default-src 'none'; script-src 'self'; style-src 'self'; " +
+    "connect-src 'self' https://api.realtime.cloudflare.com wss://api.realtime.cloudflare.com; " +
+    "worker-src 'self' blob:; media-src 'self' blob:; img-src 'self' data: blob:; " +
+    "base-uri 'none'; form-action 'none'; frame-ancestors 'self'",
+  "Permissions-Policy": "camera=(self), microphone=(self), geolocation=(), interest-cohort=()",
+};
+
 const files = new Map<string, string>();
-for (const name of ["index.html", "app.js", "style.css", "inject.js", "guard.js", "kx.js", "i18n.js", "netcheck.js", "iplists.txt", "privacy.html"]) {
+for (const name of ["index.html", "app.js", "style.css", "inject.js", "guard.js", "kx.js", "i18n.js", "netcheck.js", "iplists.txt", "privacy.html", "loud.html", "loud.js", "loud.css", "rtk.js"]) {
   files.set(name, Deno.readTextFileSync(`${STATIC_DIR}/${name}`));
 }
 
@@ -272,7 +285,110 @@ function serveStatic(name: string): Response {
   const body = files.get(name);
   if (!body) return new Response("Not found", { status: 404, headers: SECURITY_HEADERS });
   const ext = name.split(".").pop()!;
-  return new Response(body, { headers: { ...SECURITY_HEADERS, "Content-Type": TYPES[ext] } });
+  const headers = name === "loud.html" ? LOUD_HEADERS : SECURITY_HEADERS;
+  return new Response(body, { headers: { ...headers, "Content-Type": TYPES[ext] } });
+}
+
+// "Long & Loud" calls (see public/loud.js and public/loud.html): relayed
+// through Cloudflare RealtimeKit's media edges for far-apart parties, opt-in
+// from the home page. This is the only place the relay talks to a third
+// party. It mints short-lived join tokens; it stores and logs nothing. The
+// browser sends at most a meeting id (an opaque UUID that never encodes the
+// room or a name); without one the relay asks Cloudflare for a fresh
+// meeting. API key and account come from the server-only .env.
+const LOUDMINT_KEY = Deno.env.get("LOUDMINT_KEY") || "";
+const LOUDMINT_ACCOUNT = Deno.env.get("LOUDMINT_ACCOUNT") || "";
+const LOUD_APP = "eb351670-dcf8-47f1-9036-ccd80824f1f3";
+const CF_API = "https://api.cloudflare.com/client/v4/accounts";
+// Bearer token from .env; never the relay's own secret.
+const MID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
+
+// In-memory mint rate limit per visitor (the same pattern as the chat
+// limiter: tokens refill over time, nothing is persisted or logged).
+const mintTokens = new Map<string, { tokens: number; last: number }>();
+const MINT_RATE_PER_SEC = 1 / 60;
+const MINT_BURST = 6;
+
+function allowMint(ip: string): boolean {
+  const now = Date.now();
+  const bucket = mintTokens.get(ip) || { tokens: MINT_BURST, last: now };
+  bucket.tokens = Math.min(MINT_BURST, bucket.tokens + ((now - bucket.last) / 1000) * MINT_RATE_PER_SEC);
+  bucket.last = now;
+  if (mintTokens.size > 10_000) mintTokens.clear();
+  if (bucket.tokens < 1) {
+    mintTokens.set(ip, bucket);
+    return false;
+  }
+  bucket.tokens -= 1;
+  mintTokens.set(ip, bucket);
+  return true;
+}
+
+function json(body: unknown, status = 200, headers: Record<string, string> = SECURITY_HEADERS): Response {
+  return new Response(JSON.stringify(body), { status, headers: { ...headers, "Content-Type": "application/json" } });
+}
+
+async function cfApi(path: string, init: RequestInit): Promise<{ ok: boolean; data: Record<string, unknown> }> {
+  const r = await fetch(`${CF_API}/${LOUDMINT_ACCOUNT}/realtime/kit/${LOUD_APP}${path}`, {
+    ...init,
+    headers: { "content-type": "application/json", authorization: `Bearer ${LOUDMINT_KEY}`, ...(init.headers || {}) },
+  });
+  let parsed: {
+    success?: boolean;
+    result?: Record<string, unknown>;
+    data?: Record<string, unknown>;
+    errors?: { message: string }[];
+  } = {};
+  try {
+    parsed = await r.json();
+  } catch {
+    // fall through with empty body
+  }
+  const ok = r.ok && parsed.success === true;
+  const data = (parsed.result || parsed.data || parsed) as Record<string, unknown>;
+  return { ok, data };
+}
+
+async function loudmint(req: Request, info: Deno.ServeHandlerInfo): Promise<Response> {
+  const headers = { ...SECURITY_HEADERS, "Content-Type": "application/json" };
+  if (req.method !== "POST") return new Response("Method not allowed", { status: 405, headers });
+  const origin = req.headers.get("origin");
+  if (!origin || new URL(origin).host !== req.headers.get("host")) {
+    return new Response("Forbidden", { status: 403, headers });
+  }
+  if (!LOUDMINT_KEY || !LOUDMINT_ACCOUNT) return new Response("Unavailable", { status: 503, headers });
+  const ip = clientIp(req, info);
+  if (!allowMint(ip)) return json({ error: "slow" }, 429, SECURITY_HEADERS);
+  let mid: string | null = null;
+  try {
+    const body = await req.text();
+    if (body.length > 200) throw new Error();
+    const m = JSON.parse(body).m;
+    if (m !== undefined && (typeof m !== "string" || !MID_RE.test(m))) throw new Error();
+    mid = typeof m === "string" ? m : null;
+  } catch {
+    return new Response("Bad request", { status: 400, headers });
+  }
+  try {
+    if (!mid) {
+      // Fresh meeting: a durable object on Cloudflare's side, billed only
+      // while a session is live. No title, no metadata: the id is opaque.
+      const { ok, data } = await cfApi("/meetings", { method: "POST", body: "{}" });
+      if (!ok || typeof data.id !== "string") return json({ error: "create" }, 502);
+      mid = data.id;
+    }
+    const id = crypto.randomUUID();
+    const exp = new Date(Date.now() + TOKEN_TTL_MS).toISOString();
+    const { ok, data } = await cfApi(`/meetings/${mid}/participants`, {
+      method: "POST",
+      body: JSON.stringify({ custom_participant_id: id, preset_name: "group_call_participant", token_expires_on: exp }),
+    });
+    if (!ok || typeof data.token !== "string") return json({ error: "join" }, 502);
+    return json({ mid, token: data.token });
+  } catch {
+    return json({ error: "mint" }, 502);
+  }
 }
 
 Deno.serve({ port: PORT, hostname: "0.0.0.0", onListen: () => {} }, (req, info) => {
@@ -281,6 +397,7 @@ Deno.serve({ port: PORT, hostname: "0.0.0.0", onListen: () => {} }, (req, info) 
   const path = url.pathname.replace(/^\/chat/, "") || "/";
 
   if (path === "/netcheck") return netcheck(req, info);
+  if (path === "/loudmint") return loudmint(req, info);
   if (path === "/ws") {
     if (req.headers.get("upgrade")?.toLowerCase() !== "websocket") {
       return new Response("Expected WebSocket", { status: 426 });
@@ -295,6 +412,7 @@ Deno.serve({ port: PORT, hostname: "0.0.0.0", onListen: () => {} }, (req, info) 
     return response;
   }
   if (path === "/" || path === "/index.html") return serveStatic("index.html");
+  if (path === "/loud") return serveStatic("loud.html");
   if (path === "/healthz") return new Response("ok");
   return serveStatic(path.slice(1));
 });

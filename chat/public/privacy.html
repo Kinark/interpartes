@@ -62,13 +62,22 @@
           Chat: an opaque room tag (not the name, not the key), how many people are connected, and
           the size of messages rounded up to 256 bytes.
         </li>
+        <li id="long-and-loud">
+          Long &amp; Loud calls (opt-in, marked "not end-to-end encrypted"): Cloudflare's media
+          service relays the audio and video, so it necessarily receives and decodes the media for
+          these calls — that is the trade for the lower delay over long distances. The relay here
+          sends Cloudflare nothing but an opaque meeting id and a random participant id; nicknames
+          travel only inside the call, browser to edge.
+        </li>
       </ul>
       <p>Your browser keeps nothing either: your nickname is never remembered, and the guest
         login and call keys exist only in the open tab and are erased when the call ends or the
         tab closes. Nothing is written to
         lasting browser storage.</p>
       <p>No analytics, crash reporting or third-party services: the browser is told (by the
-        <code>Content-Security-Policy</code> header) to refuse connections to any other server.</p>
+        <code>Content-Security-Policy</code> header) to refuse connections to any other server —
+        except the Long &amp; Loud page, which is allowed to reach only Cloudflare's call service
+        for its media, and says so on its face.</p>
 
       <h2>Check it yourself</h2>
       <ol>
