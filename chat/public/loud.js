@@ -14,6 +14,27 @@ const t = IPI18N.t;
 const $ = (id) => document.getElementById(id);
 IPI18N.apply(); // static data-i18n text on this page (see loud.html)
 
+// Registry of the SDK's peer connections for the RTT pill (rtt.js). Wrapped
+// before RealtimeKitClient.init below, so every connection the SDK creates
+// lands here. Local getStats only; nothing leaves the page.
+globalThis.__pcs = [];
+{
+  const NativePC = window.RTCPeerConnection;
+  window.RTCPeerConnection = class extends NativePC {
+    constructor(...a) {
+      const pc = Reflect.construct(NativePC, a, new.target);
+      globalThis.__pcs.push(pc);
+      pc.addEventListener("connectionstatechange", () => {
+        if (pc.connectionState === "closed") {
+          const i = globalThis.__pcs.indexOf(pc);
+          if (i !== -1) globalThis.__pcs.splice(i, 1);
+        }
+      });
+      return pc;
+    }
+  };
+}
+
 // #m=<meeting id> — read once. The address bar is rewritten without it so a
 // shoulder-surfer sees only /chat/loud; the invite URL is kept in memory for
 // the Copy link button.
@@ -195,6 +216,11 @@ async function join(name) {
   // introspect participants and stats. Never persisted.
   globalThis.__meeting = meeting;
   bindControls();
+  // RTT pill (rtt.js): samples the SDK's own peer connections every 3 s.
+  if (window.IPRTT) {
+    window.IPRTT.attach($("rtt-slot"));
+    $("rtt-slot").title = t("rttTitle");
+  }
 }
 
 const remotes = new Map(); // participant id -> {p, video}

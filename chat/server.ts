@@ -277,7 +277,7 @@ const LOUD_HEADERS: Record<string, string> = {
 };
 
 const files = new Map<string, string>();
-for (const name of ["index.html", "app.js", "style.css", "inject.js", "guard.js", "kx.js", "i18n.js", "netcheck.js", "iplists.txt", "privacy.html", "loud.html", "loud.js", "loud.css", "rtk.js"]) {
+for (const name of ["index.html", "app.js", "style.css", "inject.js", "guard.js", "kx.js", "i18n.js", "netcheck.js", "rtt.js", "iplists.txt", "privacy.html", "loud.html", "loud.js", "loud.css", "rtk.js"]) {
   files.set(name, Deno.readTextFileSync(`${STATIC_DIR}/${name}`));
 }
 

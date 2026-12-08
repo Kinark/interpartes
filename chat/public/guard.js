@@ -137,6 +137,29 @@
   kxScript.src = "/chat/kx.js";
   kxScript.onload = () => workers.size && startCallKx();
   document.head.append(kxScript);
+  const rttScript = document.createElement("script");
+  rttScript.src = "/chat/rtt.js";
+  document.head.append(rttScript);
+
+  // Registry of the page's RTCPeerConnections for rtt.js: the pill reads the
+  // selected ICE pair of the call's own connection. Element Call creates its
+  // connections after this runs, so the wrapper sees them all. Nothing is
+  // sent anywhere; the registry lives only for local getStats().
+  window.__pcs = [];
+  const NativePC = window.RTCPeerConnection;
+  window.RTCPeerConnection = class extends NativePC {
+    constructor(...a) {
+      const pc = Reflect.construct(NativePC, a, new.target);
+      window.__pcs.push(pc);
+      pc.addEventListener("connectionstatechange", () => {
+        if (pc.connectionState === "closed") {
+          const i = window.__pcs.indexOf(pc);
+          if (i !== -1) window.__pcs.splice(i, 1);
+        }
+      });
+      return pc;
+    }
+  };
 
   const NativeWorker = window.Worker;
   const workers = new Set();

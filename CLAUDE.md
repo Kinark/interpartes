@@ -56,12 +56,12 @@ Files talk to each other through frozen globals and `CustomEvent`s on `window`:
 | `i18n.js` | `IPI18N` `{lang, t, apply}` | All interpartes strings in en/pt/es/fr/de/it; `data-i18n`, `data-i18n-title`, `data-i18n-placeholder` on static HTML |
 | `netcheck.js` | `IPNC` | Encrypted IP echo (`POST /chat/netcheck`), list lookup, WebRTC leak and page-integrity checks; findings are short codes only |
 | `kx.js` | `IPKX.session(opts)` | Forward-secret ECDH group key exchange over the relay; shared by calls (`scope: "call"`) and chats (`scope: "chat"`) |
-| `guard.js` | `IPCallRisks` | Runs **first** on Element Call pages, before the app does (see below) |
+| `rtt.js` | `IPRTT` | Live round-trip pill for calls: polls the call's own `RTCPeerConnection` `getStats()` (selected ICE pair `currentRoundTripTime`) every 3 s; mounted in the loud header by loud.js and top-right over Element Call calls by inject.js. Connections are registered in `window.__pcs` — by guard.js's `RTCPeerConnection` wrapper on EC pages, by loud.js's before `RealtimeKitClient.init`. Warn color ≥150 ms, red ≥250 ms |
 | `inject.js` | — | DOM additions to Element Call: home page layout, Chat/Amnesia buttons, in-call chat side panel (iframe to `/chat`), safety-code badge, connection warnings |
 | `app.js` | — | The `/chat` page itself |
 
 Load order:
-- **Element Call** (`config/index.html`): `guard.js` is a synchronous classic script right after `<meta charset>`. It strips dangerous link params (`enableE2EE`, `homeserver`, `posthog*`, `sentry*`, `rageshakeSubmitUrl`), swaps `window.localStorage` for `sessionStorage`, hides `indexedDB`, and wraps `window.Worker`. Then it injects `i18n.js`, `netcheck.js` and `kx.js` and fires `ip-i18n-loaded` / `ip-netcheck-loaded`. `inject.js` is `defer`red and waits for `IPI18N`. Other events: `ip-call-risks`, `ip-call-keyed`.
+- **Element Call** (`config/index.html`): `guard.js` is a synchronous classic script right after `<meta charset>`. It strips dangerous link params (`enableE2EE`, `homeserver`, `posthog*`, `sentry*`, `rageshakeSubmitUrl`), swaps `window.localStorage` for `sessionStorage`, hides `indexedDB`, and wraps `window.Worker`. Then it injects `i18n.js`, `netcheck.js`, `kx.js` and `rtt.js` and fires `ip-i18n-loaded` / `ip-netcheck-loaded`. `inject.js` is `defer`red and waits for `IPI18N`. Other events: `ip-call-risks`, `ip-call-keyed`.
 - **`/chat`**: plain script tags `i18n.js`, `netcheck.js`, `kx.js`, `app.js`. In-call, `app.js` runs in an iframe and talks to `inject.js` via `postMessage({interpartesChat: ...}, location.origin)`.
 
 Call media encryption: the `Worker` wrapper in `guard.js` spots LiveKit's E2EE worker (`init` with `keyProviderOptions.sharedKey`), drops Element Call's own `setKey`/`ratchetRequest`, and posts keys from the `kx.js` call session instead. This depends on LiveKit's internal worker message shapes. If they change, calls fail closed (no key, no media) rather than going unencrypted.

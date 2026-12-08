@@ -523,9 +523,35 @@
     if (!callParams() || !document.querySelector("[data-testid=incall_leave]")) {
       // Left the call (or a different page): drop the chat with it.
       if (frame) closeChat();
+      rttPill(false);
       return;
     }
     addButton();
+    rttPill(true);
+  }
+
+  // Live round-trip time badge (rtt.js, loaded by guard.js): floats in the
+  // top-right corner, next to the header buttons, while in a call. The pill
+  // measures the ICE pair Element Call's own media rides; it goes away with
+  // the call so it never sits on the home page.
+  let rttBox = null;
+  function rttPill(on) {
+    if (!window.IPRTT) return;
+    if (on) {
+      if (!rttBox) {
+        rttBox = document.createElement("div");
+        rttBox.id = "ip-rtt-box";
+        rttBox.style.cssText =
+          "position:fixed;top:10px;right:12px;z-index:999;display:flex;align-items:center;gap:8px;pointer-events:none";
+        document.body.append(rttBox);
+      }
+      window.IPRTT.attach(rttBox);
+      rttBox.title = t("rttTitle");
+    } else {
+      window.IPRTT.stop();
+      rttBox?.remove();
+      rttBox = null;
+    }
   }
 
   // In a call: show the safety code (same digits as the call's chat; see

@@ -102,7 +102,7 @@ else bad("config.json differs from config/element-call.json");
 for (const k of ["posthog", "sentry", "rageshake", "opentelemetry"]) {
   if (k in cfg) bad(`config.json enables ${k}`);
 }
-for (const f of ["index.html", "app.js", "style.css", "inject.js", "guard.js", "kx.js", "i18n.js", "netcheck.js", "iplists.txt", "privacy.html", "loud.html", "loud.js", "loud.css", "rtk.js"]) {
+for (const f of ["index.html", "app.js", "style.css", "inject.js", "guard.js", "kx.js", "i18n.js", "netcheck.js", "rtt.js", "iplists.txt", "privacy.html", "loud.html", "loud.js", "loud.css", "rtk.js"]) {
   const { body } = await get(`/chat/${f === "index.html" ? "" : f}`);
   // HTML: compare after stripping the (unavoidable) CF challenge script.
   const want = local(`chat/public/${f}`);
