@@ -11,7 +11,7 @@ plain-language summary at https://interpartes.lo.fi/chat/privacy.html.
 | interpartes          | Element Call web app                  | `/` (fallback)              |
 | interpartes-synapse  | Matrix homeserver                     | `/_matrix`, `/_synapse/client`, `/.well-known/matrix` |
 | interpartes-db       | Postgres for Synapse (in RAM)         | internal only               |
-| interpartes-livekit  | LiveKit SFU                           | `/livekit/sfu` (+ 7881/tcp, 7882/udp via Global Accelerator) |
+| interpartes-livekit  | LiveKit SFU                           | `/livekit/sfu` (+ 7881/tcp, 7882/udp direct) |
 | interpartes-jwt      | lk-jwt-service (MatrixRTC auth)       | `/livekit/jwt`              |
 | interpartes-janitor  | deletes ended calls + their accounts  | internal only               |
 | interpartes-chat     | encrypted text chat relay (Deno)      | `/chat`                     |
@@ -39,15 +39,14 @@ in the Caddy stack's data directory. Replace the files, then `docker restart cad
 LiveKit media needs 7881/tcp and 7882/udp open in the host and cloud firewalls.
 
 ## Call media path
-The server runs on AWS in São Paulo (`sa-east-1`). Call media doesn't go to
-the server's own IP: `node_ip` in `config/livekit.yaml` is a static anycast
-address of an AWS Global Accelerator (`75.2.78.132`). Media enters Amazon's
-network at the edge location nearest each participant and travels on it to
-the server. The accelerator only forwards LiveKit's two ports, keeps
-participants' real IPs (client IP preservation), and has flow logs off. The
-website and every other route still use the server's own address. To go back
-to a direct path, set `node_ip` to the server's public IP and restart
-`interpartes-livekit`.
+The server runs on AWS in São Paulo (`sa-east-1`). Call media goes straight
+to the server's own address (`node_ip` in `config/livekit.yaml`), 7882/udp
+with 7881/tcp as fallback. An AWS Global Accelerator in front of LiveKit was
+tried and removed: Amazon's backbone carries US traffic to São Paulo via
+Virginia, which measured about twice the public round trip from California
+(~340 ms vs ~180 ms) and ~40 ms worse from northeast Brazil. The public route
+is already close to the speed-of-light floor for US↔Brazil, so no proxy or
+backbone (Cloudflare's included) is expected to beat it.
 
 ## Guest-only UI
 `config/nginx.conf` replaces the image's default nginx config (mounted over
