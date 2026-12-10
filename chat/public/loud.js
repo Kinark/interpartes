@@ -216,6 +216,9 @@ async function join(name) {
   // Same realm as everything else on the page; lets the call test
   // introspect participants and stats. Never persisted.
   globalThis.__meeting = meeting;
+  // Remotes who joined before us may attach audio slightly later; the
+  // roster event covers late attachments without extra timers.
+  meeting.participants.joined.on("participantsUpdate", applyAudioFloor);
   bindControls();
   // RTT pill (rtt.js): samples the SDK's own peer connections every 3 s.
   if (window.IPRTT) {
@@ -236,6 +239,30 @@ function addRemote(p) {
     const off = !p.videoEnabled;
     video.parentElement.classList.toggle("off", off);
   });
+  // Audio playout floor: applied to the remote's receiver once its audio
+  // track lands (it may arrive after this call — see audioUpdate re-apply,
+  // also covering new tracks created by mic toggles).
+  applyAudioFloor();
+  p.on("audioUpdate", () => applyAudioFloor());
+}
+
+// 65 ms playout floor on every inbound audio receiver. jitterBufferTarget
+// is a floor, not a cap — the browser still grows the buffer past 65 ms
+// when loss demands, but never below: remote voice rides over Wi-Fi spikes
+// instead of stuttering through them. Costs 65 ms one-way buffer time on
+// every call (operator's call, 2026-12-08: "there's always gonna be packet
+// loss, 65 is the minimum").
+const AUDIO_FLOOR_MS = 65;
+function applyAudioFloor() {
+  for (const pc of globalThis.__pcs) {
+    for (const tr of pc.getTransceivers?.() || []) {
+      const recv = tr.receiver;
+      if (!recv || recv.track?.kind !== "audio" || !("jitterBufferTarget" in recv)) continue;
+      try {
+        recv.jitterBufferTarget = AUDIO_FLOOR_MS;
+      } catch {}
+    }
+  }
 }
 
 function renameRemote(p) {

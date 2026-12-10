@@ -72,6 +72,15 @@ loudmint endpoint stores and logs nothing, keeps only an in-memory
 per-visitor mint rate (3 burst, then one per minute) and sends Cloudflare
 only a random participant id — no names, no room names.
 
+Audio playout floor: RealtimeKit's SFU strips Opus RED audio redundancy, so
+loss bursts ride straight through as stutter. `loud.js` therefore pins a
+**65 ms `jitterBufferTarget` on every inbound audio receiver** (a floor, not a
+cap — the browser may still grow it under loss). This keeps Long & Loud's
+latency win over default calls while making voice robust to local Wi-Fi
+spikes; it costs 65 ms of one-way buffer time. Element Call's default calls
+don't need this: LiveKit's SFU negotiates Opus RED and its adaptive jitter
+buffer absorbs the same spikes.
+
 ## Guest-only UI
 `config/nginx.conf` replaces the image's default nginx config (mounted over
 `/etc/nginx/conf.d/default.conf`). It redirects `/login` and `/register` to `/`
