@@ -1,10 +1,14 @@
 "use strict";
 
-// Live round-trip time badge for calls. Reads the selected ICE candidate
-// pair's currentRoundTripTime from the call's RTCPeerConnection — the same
-// number every call app shows — and paints it into a small pill. Used by the
-// Long & Loud page and (via inject.js) by Element Call calls. Plain polling
-// every 3 s; getStats is cheap and this stays off the media path.
+// Live round-trip time badge for calls. Two sources, by priority:
+// 1. push(ms) — end-to-end measurements handed in by the call page: a nonce
+//    broadcast through the call and echoed back by the other browser (loud.js
+//    does this). The only number that sees past this browser's own leg.
+// 2. Transport stats — the selected ICE pair's currentRoundTripTime: this
+//    browser's leg to its nearest edge ONLY. Used by Element Call pages
+//    (whose media is E2EE, not ours to instrument) and as fallback when no
+//    fresh pushed measurement exists. Plain polling every 3 s; getStats is
+//    cheap and this stays off the media path.
 
 (function () {
   const PILL_STYLE = `
@@ -34,6 +38,21 @@
   let place = null;
   let lastMs = null;
 
+  // Freshness window for pushed (end-to-end) measurements. The loud page
+  // pushes one every 3 s; after 10 s without any, we've lost the remote
+  // echo (they left, socket hiccup) and fall back to transport stats.
+  const PUSH_TTL_MS = 10000;
+  let pushed = { ms: null, at: 0 };
+
+  function freshPush(now) {
+    if (pushed.ms == null) return null;
+    if (now - pushed.at > PUSH_TTL_MS) {
+      pushed.ms = null;
+      return null;
+    }
+    return pushed.ms;
+  }
+
   // Find the RTCPeerConnection(s) the app created. The pages give us their
   // own registry if they have one (loud.js keeps window.__pcs for tests);
   // otherwise the newest non-closed connection is the call.
@@ -43,6 +62,11 @@
   }
 
   async function sample() {
+    // Prefer a fresh pushed measurement: it's the only number that includes
+    // the other party's leg. Transport stats below are fallback + EC pages.
+    const now = performance.now();
+    const p = freshPush(now);
+    if (p != null) return p;
     let ms = null;
     for (const pc of pcs()) {
       try {
@@ -70,6 +94,14 @@
   }
 
   window.IPRTT = {
+    // push(ms): record an end-to-end round trip measured by the call page
+    // (nonce echoed by the other browser). Takes precedence over transport
+    // stats for PUSH_TTL_MS; the 3 s poll paints it.
+    push(ms) {
+      if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) return;
+      pushed = { ms, at: performance.now() };
+      if (timer) tick(); // paint immediately, don't wait for the next poll
+    },
     // attach(parent): mount the pill into the given element and start
     // polling. Safe to call again — re-attaches without double timers.
     attach(parent) {

@@ -203,6 +203,7 @@ async function join(name) {
     }, 1500);
   });
   meeting.self.setName(name);
+  startRttPong();
   const selfVideo = tile("self", name, true);
   meeting.self.registerVideoElement(selfVideo);
   // Our own camera-off shows the labeled dark tile, same as for remotes.
@@ -220,10 +221,11 @@ async function join(name) {
   // roster event covers late attachments without extra timers.
   meeting.participants.joined.on("participantsUpdate", applyAudioFloor);
   bindControls();
-  // RTT pill (rtt.js): samples the SDK's own peer connections every 3 s.
+  // RTT pill (rtt.js): end-to-end — we push nonce ping/pong measurements
+  // (above); transport stats are only the fallback.
   if (window.IPRTT) {
     window.IPRTT.attach($("rtt-slot"));
-    $("rtt-slot").title = t("rttTitle");
+    $("rtt-slot").title = t("rttTitleLoud");
   }
 }
 
@@ -265,6 +267,70 @@ function applyAudioFloor() {
   }
 }
 
+// ---------- End-to-end RTT (ping/pong over the SDK's room broadcast) ----------
+// The pill's transport stats only see this browser's leg to its nearest
+// edge. Real call latency includes the other party's leg and the crossing
+// between edges, so we measure it: broadcast a nonce ping, the other
+// browser echoes a pong, and the local monotonic clock times the round
+// trip. No cross-browser clock comparison is ever done.
+const RTT_MSG = "ip-rtt";
+const RTT_INTERVAL_MS = 3000;
+let rttTimer = 0;
+let rttJoined = false;
+const rttPending = new Map(); // nonce -> send time (performance.now())
+
+function startRttPong() {
+  // Answer everyone's pings — including peers who joined before us: their
+  // first ping may already be in flight when our roster lands.
+  meeting.participants.on("broadcastedMessage", ({ type, payload, peerId }) => {
+    if (type !== RTT_MSG || !payload) return;
+    const n = payload.n;
+    if (typeof n !== "string" || n.length > 64) return;
+    if (peerId === meeting.self.id) return;
+    if (payload.pong) {
+      // Their pong for our ping: close the loop with our own clock.
+      const sent = rttPending.get(n);
+      if (sent != null) {
+        rttPending.delete(n);
+        window.IPRTT?.push?.(performance.now() - sent);
+      }
+      return;
+    }
+    // Their ping: echo back to them alone (targeted, not the whole room).
+    // Only answer once we've joined — broadcastMessage throws before that.
+    if (rttJoined) {
+      meeting.participants
+        .broadcastMessage(RTT_MSG, { n, pong: true }, { participantIds: [peerId] })
+        .catch(() => {});
+    }
+  });
+  rttTimer = setInterval(sendPing, RTT_INTERVAL_MS);
+  // broadcastMessage throws before the room is joined; the first ping rides
+  // the roomJoined event, the interval takes over from there.
+  meeting.self.on("roomJoined", () => {
+    rttJoined = true;
+    sendPing();
+  });
+}
+
+function sendPing() {
+  // Also guards the interval ticks that can land before roomJoined.
+  if (!rttJoined || !meeting || rttPending.size > 8) return; // backstop: never queue a storm
+  const n = crypto.randomUUID();
+  rttPending.set(n, performance.now());
+  // Purge pings that never came back (peer left, socket hiccup).
+  const cut = performance.now() - 4 * RTT_INTERVAL_MS;
+  for (const [k, v] of rttPending) if (v < cut) rttPending.delete(k);
+  meeting.participants.broadcastMessage(RTT_MSG, { n }, undefined).catch(() => {});
+}
+
+function stopRttPings() {
+  clearInterval(rttTimer);
+  rttTimer = 0;
+  rttJoined = false;
+  rttPending.clear();
+}
+
 function renameRemote(p) {
   const el = grid.querySelector(`[data-peer="${CSS.escape(p.id)}"]`);
   if (el) el.querySelector(".name").textContent = p.name || t("guest");
@@ -298,6 +364,7 @@ function bindControls() {
 }
 
 function leave() {
+  stopRttPings();
   try {
     meeting?.leave();
   } catch {}

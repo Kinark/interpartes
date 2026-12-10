@@ -81,6 +81,14 @@ spikes; it costs 65 ms of one-way buffer time. Element Call's default calls
 don't need this: LiveKit's SFU negotiates Opus RED and its adaptive jitter
 buffer absorbs the same spikes.
 
+The latency pill on this page is honest end to end: `loud.js` broadcasts a
+tiny nonce ping through the call every 3 s, the other browser echoes it
+back, and the sending browser times the round trip with its own clock. The
+number shown includes both parties' legs and the crossing between
+Cloudflare edges — not just the distance to the nearest edge, which is all
+transport stats can see (the Element Call pill, whose media is end-to-end
+encrypted, keeps showing the leg to its call server).
+
 ## Guest-only UI
 `config/nginx.conf` replaces the image's default nginx config (mounted over
 `/etc/nginx/conf.d/default.conf`). It redirects `/login` and `/register` to `/`
